@@ -246,6 +246,11 @@
 <div class="scrim" id="scrim" hidden>
   <form class="sheet" id="sheet" autocomplete="off">
     <h2 id="sheet-title">Apuntar</h2>
+    <div class="seg" id="f-type" role="group" aria-label="Qué vas a apuntar">
+      <button type="button" data-t="auto" aria-pressed="false">Automático</button>
+      <button type="button" data-t="event" aria-pressed="true">Evento</button>
+      <button type="button" data-t="task" aria-pressed="false">Tarea</button>
+    </div>
     <div id="quick">
       <textarea id="q-text" class="qtext" rows="3" maxlength="500" placeholder="Escribe o dicta lo que quieras apuntar. Por ejemplo: cena con Laura el jueves a las 9, llamar al banco mañana, gimnasio todos los lunes."></textarea>
       <div class="qbar">
@@ -278,7 +283,7 @@
       </div>
     </div>
     <label class="field" id="w-place">Lugar<input id="f-place" type="text" maxlength="120"></label>
-    <div class="field" id="w-prio">Prioridad (solo cuenta si es una tarea)
+    <div class="field" id="w-prio">Prioridad
       <div class="seg" id="f-prio">
         <button type="button" data-p="alta" aria-pressed="false">Alta</button>
         <button type="button" data-p="media" aria-pressed="true">Media</button>
@@ -646,8 +651,16 @@
 
   /* ---------- formulario ---------- */
   let editing = null, ftype = 'event', fcat = 'personal', confirmDel = false;
-  function setType(t) { ftype = t; }
-  function setCat(c) { fcat = c; $('#w-prio').hidden = c === 'social';document.querySelectorAll('#f-cat button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cat === c))); }
+  /* cada tipo enseña solo sus campos: la tarea lleva prioridad; el evento hora, lugar y repetición */
+  function campos() {
+    const task = ftype === 'task';
+    $('#w-time').hidden = $('#w-end').hidden = $('#w-rep').hidden = $('#w-place').hidden = task;
+    $('#w-until').hidden = task || !$('#f-rep').value;
+    $('#w-prio').hidden = !task || fcat === 'social';
+  }
+  function setType(t) { ftype = t; document.querySelectorAll('#f-type button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === t))); campos(); }
+  document.querySelectorAll('#f-type button').forEach(b => b.onclick = () => setType(b.dataset.t));
+  function setCat(c) { fcat = c; campos(); document.querySelectorAll('#f-cat button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cat === c))); }
   let fprio = 'media';
   function setPrio(p) { fprio = p; document.querySelectorAll('#f-prio button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.p === p))); }
   document.querySelectorAll('#f-prio button').forEach(b => b.onclick = () => setPrio(b.dataset.p));
@@ -656,7 +669,7 @@
     if (!item && !(def && def.mode)) { addDate = (def && def.date) || todayS; $('#amscrim').hidden = false; return; }
     editing = item; confirmDel = false; $('#f-del').textContent = 'Eliminar';
     $('#sheet-title').textContent = item ? 'Editar' : (def.mode === 'mano' ? 'Apuntar a mano' : 'Apuntar rápido');
-    setType(item ? item.type : 'event'); setCat(item ? item.cat : 'personal');
+    setType(item ? (item.type === 'task' ? 'task' : 'event') : 'event'); setCat(item ? item.cat : 'personal');
     $('#f-title').value = item ? item.title : ''; $('#f-date').value = item ? (item.date || '') : (def && def.date) || todayS;
     $('#f-end').value = item ? (item.endDate || '') : ''; $('#f-time').value = item ? (item.time || '') : ''; $('#f-place').value = item ? (item.place || '') : '';
     $('#f-notes').value = item ? (item.notes || '') : ''; setPrio(item && item.type === 'task' ? pr(item) : 'media');
@@ -670,31 +683,20 @@
   $('#f-cancel').onclick = closeSheet;
   $('#scrim').addEventListener('mousedown', e => { if (e.target === $('#scrim')) closeSheet(); });
   $('#f-del').onclick = () => { if (!confirmDel) { confirmDel = true; $('#f-del').textContent = '¿Seguro? Pulsa otra vez'; return; } const id = editing.id; closeSheet(); del(id); };
-  /* Decide si lo apuntado es un evento de la agenda o algo para el To do */
-  async function classify(o) {
-    if (o.repeat || o.endDate || o.place) return 'event';
-    const verbo = /^(llamar|comprar|enviar|mandar|preparar|pagar|revisar|hacer|terminar|entregar|pedir|reservar|recoger|escribir|renovar|cancelar|buscar|recordar|devolver|imprimir|firmar|contestar|organizar|limpiar|estudiar|pasar)\b/i;
-    const fallback = !o.date || verbo.test(o.title) ? 'task' : 'event';
-    try {
-      const sample = window.claude && window.claude.use ? await window.claude.use('sample') : null;
-      if (!sample) return fallback;
-      const r = await sample.json('Clasifica esta anotación de una agenda personal. EVENTO: algo que sucede en una fecha o intervalo (reunión, cena, viaje, cumpleaños, cita, quedada, vuelo). TODO: una acción pendiente que ella tiene que hacer (llamar, comprar, enviar, preparar, pagar, entregar, reservar). Responde solo con JSON: {"tipo":"evento"} o {"tipo":"todo"}.\nAnotación: ' + JSON.stringify(o.title + (o.notes ? ' — ' + o.notes : '')) + '\nFecha: ' + (o.date || 'sin fecha'), { modelTier: 'quick' });
-      if (r && r.tipo === 'evento') return 'event';
-      if (r && r.tipo === 'todo') return 'task';
-    } catch (e) {}
-    return fallback;
-  }
   $('#sheet').addEventListener('submit', async e => {
     e.preventDefault();
     const title = $('#f-title').value.trim(), date = $('#f-date').value;
     if (!title) { $('#f-title').focus(); return; }
     const end = $('#f-end').value, ed = editing, btn = $('#f-save');
+    const type = ftype === 'task' ? 'task' : 'event';
+    if (type === 'event' && !date) { $('#f-date').focus(); toast('Un evento necesita una fecha.'); return; }
     const o = { title, date, repeat: $('#f-rep').value, until: $('#f-until').value, endDate: end && end > date ? end : '', time: $('#f-time').value, cat: fcat, place: $('#f-place').value.trim(),
       notes: $('#f-notes').value.trim(), prio: fcat === 'social' ? '' : fprio, done: ed ? !!ed.done : false, ex: ed ? !!ed.ex : false, created: ed ? (ed.created || Date.now()) : Date.now() };
     btn.disabled = true; btn.textContent = 'Guardando…';
-    let type = await classify(o);
-    if (type === 'event' && !date) type = 'task';
-    if (type === 'task') { o.time = ''; o.endDate = ''; o.repeat = ''; }
+    if (type === 'task') {
+      if (ed && ed.type === 'event' && o.time) o.notes = [o.notes, 'a las ' + o.time].filter(Boolean).join(' · ');
+      o.time = ''; o.endDate = ''; o.repeat = ''; o.place = '';
+    }
     if (o.repeat) o.endDate = '';
     if (!o.repeat || o.until < o.date) o.until = '';
     o.type = type;
@@ -708,8 +710,13 @@
   $('#amscrim').addEventListener('click', e => { if (e.target === $('#amscrim')) $('#amscrim').hidden = true; });
   $('#am-mano').onclick = () => { $('#amscrim').hidden = true; openSheet(null, { date: addDate, mode: 'mano' }); };
   $('#am-voz').onclick = () => { $('#amscrim').hidden = true; openSheet(null, { date: addDate, mode: 'voz' }); if (dict) { qbase = ''; dict.start().catch(() => {}); } };
-  function showMode(manual) { $('#quick').hidden = manual; $('#manual').hidden = !manual; }
-  $('#f-rep').onchange = () => { $('#w-until').hidden = !$('#f-rep').value; };
+  /* Automático solo tiene sentido al escribir una frase; a mano se elige Evento o Tarea */
+  function showMode(manual) {
+    $('#quick').hidden = manual; $('#manual').hidden = !manual;
+    $('#f-type [data-t="auto"]').hidden = manual;
+    if (!manual) setType('auto'); else if (ftype === 'auto') setType('event');
+  }
+  $('#f-rep').onchange = campos;
   (async () => {
     try { dict = window.claude && window.claude.use ? await window.claude.use('dictation') : null; } catch (e) { dict = null; }
     if (!dict) { $('#q-nomic').hidden = false; return; }
@@ -721,7 +728,7 @@
   $('#q-mic').onclick = () => { if (!dict) return; if (listening) { dict.stop(); return; } qbase = $('#q-text').value.trim(); dict.start().catch(() => {}); };
 
   function toast(msg, item) {
-    const t = $('#toast'); t.replaceChildren(h('span', {}, msg), item && h('button', { onclick: () => { t.hidden = true; openSheet(item); } }, 'Editar'));
+    const t = $('#toast'); t.replaceChildren(h('span', {}, msg)); if (item) t.append(h('button', { onclick: () => { t.hidden = true; openSheet(item); } }, 'Editar'));
     t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 7000);
   }
   const OKD = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -839,6 +846,7 @@
     btn.disabled = false; btn.textContent = 'Apuntar';
     const hasT = x => typeof x.titulo === 'string' && x.titulo.trim();
     const ups = raw.filter(x => x.accion === 'modificar').map(aplicar).filter(Boolean);
+    if (ftype !== 'auto') raw.forEach(x => { if (x.accion !== 'modificar') x.tipo = ftype === 'task' ? 'todo' : 'evento'; });
     const list = raw.filter(x => x.accion !== 'modificar' ? hasT(x) : (!items.some(i => i.id === x.id) && hasT(x))).map(aItem);
     if (!ups.length && !list.length) { openManualWith(text); toast('No he podido entenderlo. Rellénalo a mano.'); return; }
     closeSheet();
