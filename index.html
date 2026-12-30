@@ -558,22 +558,6 @@
   }
   /* Mueve al To do lo que ya estaba apuntado como evento pero es una tarea */
   const VERBO = /^(llamar|comprar|enviar|mandar|preparar|pagar|revisar|hacer|terminar|entregar|pedir|reservar|recoger|escribir|renovar|cancelar|buscar|recordar|devolver|imprimir|firmar|contestar|organizar|limpiar|estudiar|pasar)\b/i;
-  async function revisar(btn) {
-    const flash = t => { setStatus(t); setTimeout(() => setStatus(), 5000); };
-    const cand = items.filter(i => i.type === 'event' && !i.place && !(i.endDate && i.endDate > i.date));
-    if (!cand.length) { flash('No hay nada que mover: lo que tienes apuntado son eventos.'); return; }
-    btn.disabled = true; btn.textContent = 'Revisando…';
-    let ids = [];
-    try {
-      const sample = window.claude && window.claude.use ? await window.claude.use('sample') : null;
-      if (!sample) throw new Error('sin sample');
-      const r = await sample.json('Estas son anotaciones de una agenda personal. Indica cuáles son TAREAS (una acción pendiente que ella tiene que hacer: llamar, comprar, enviar, preparar, pagar, entregar, reservar) y no EVENTOS (algo que sucede en una fecha: reunión, cena, cumpleaños, viaje, cita). Responde solo con JSON: {"todo":["id1","id2"]} con los ids de las tareas.\n' + JSON.stringify(cand.map(i => ({ id: i.id, titulo: i.title, notas: i.notes || '' }))), { modelTier: 'quick' });
-      ids = (r && Array.isArray(r.todo) ? r.todo : []).filter(id => cand.some(c => c.id === id));
-    } catch (e) { ids = cand.filter(i => VERBO.test(i.title)).map(i => i.id); }
-    for (const id of ids) { const it = cand.find(c => c.id === id); await patch(id, { type: 'task', time: '', endDate: '', notes: it.time ? [it.notes, 'a las ' + it.time].filter(Boolean).join(' · ') : (it.notes || ''), prio: it.cat === 'social' ? '' : 'media' }); }
-    flash(ids.length ? 'He movido ' + ids.length + (ids.length === 1 ? ' cosa' : ' cosas') + ' a tu To do.' : 'Todo lo que tienes apuntado son eventos.');
-    render();
-  }
   function vTareas(m) {
     const f = h('div', { class: 'filters' }, [['pend', 'Pendientes'], ['done', 'Hechas'], ['all', 'Todas']].map(([k, t]) =>
       h('button', { 'aria-pressed': String(filter === k), onclick: () => { filter = k; render(); } }, t)));
@@ -582,13 +566,10 @@
     const sorter = h('div', { class: 'filters' }, h('span', { class: 'sortlab' }, 'Ordenar por'),
       [['fecha', 'Fecha'], ['prioridad', 'Prioridad'], ['categoria', 'Categoría']].map(([k, t]) => h('button', { 'aria-pressed': String(sortBy === k), onclick: () => { sortBy = k; render(); } }, t)));
     m.append(h('div', { class: 'todosum' },
-      h('div', {}, h('b', {}, pend.length + (pend.length === 1 ? ' pendiente' : ' pendientes')), nLate ? ' · ' + nLate + (nLate === 1 ? ' atrasada' : ' atrasadas') : '', nAlta ? ' · ' + nAlta + ' de prioridad alta' : ''),
-      h('button', { class: 'linkbtn ghost', onclick: e => revisar(e.currentTarget) }, 'Revisar mi agenda')), f, sorter);
+      h('div', {}, h('b', {}, pend.length + (pend.length === 1 ? ' pendiente' : ' pendientes')), nLate ? ' · ' + nLate + (nLate === 1 ? ' atrasada' : ' atrasadas') : '', nAlta ? ' · ' + nAlta + ' de prioridad alta' : '')), f, sorter);
     let ts = items.filter(i => i.type === 'task' && (filter === 'all' || (filter === 'done') === !!i.done));
     if (!ts.length) {
-      const nEv = items.filter(i => i.type === 'event' && !i.place && !(i.endDate && i.endDate > i.date)).length;
-      if (filter !== 'done' && nEv) m.append(h('div', { class: 'empty' }, 'Tu To do está vacío, pero tienes ' + nEv + (nEv === 1 ? ' cosa apuntada' : ' cosas apuntadas') + ' como evento. Pulsa para pasar aquí las que son tareas.', h('div', {}, h('button', { onclick: e => revisar(e.currentTarget) }, 'Revisar mi agenda'))));
-      else m.append(empty(filter === 'done' ? 'Todavía no has completado nada de tu To do.' : 'Tu To do está vacío.', ymd(today)));
+      m.append(empty(filter === 'done' ? 'Todavía no has completado nada de tu To do.' : 'Tu To do está vacío.', ymd(today)));
       return;
     }
     const byDate = [['Atrasadas', t => t.date && t.date < todayS && !t.done, 'warn'], ['Hoy', t => t.date === todayS], ['Esta semana', t => t.date > todayS && t.date <= weekEnd], ['Más adelante', t => t.date > weekEnd], ['Sin fecha', t => !t.date], ['Anteriores', t => t.date && t.date < todayS && t.done]];
